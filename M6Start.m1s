@@ -1,0 +1,118 @@
+' Mach3 CNC - two-pocket automatic tool changer, commissioning version
+' G53 coordinates in millimeters. Verify all paths before running.
+' Output 6 assumed ON = release, OFF = clamp. VERIFY BEFORE USE.
+
+Const POCKET_X = -2673.5
+Const EXIT_X = -2625.0
+Const POCKET_Z = -220.0
+Const CLEAR_Z = -145.0
+Const TRAVEL_Z = -10.0
+Const Y1 = -1216.2
+Const Y2 = -1067.1
+Const RELEASE_MS = 500
+Const CLAMP_MS = 500
+Const RAISE_SHOE_MS = 500
+Const MOVE_TIMEOUT_MS = 60000
+Const FR_ENGAGE_TOOL = 600
+Const FR_Leave_Tool = 2400
+Const FR_EXIT_X = 2400
+Const FR_POCKET_X = 600
+
+Sub Main()
+Dim oldTool, newTool, oldY, newY
+Dim errorMessage
+errorMessage = ""
+oldTool = GetCurrentTool()
+newTool = GetSelectedTool()
+
+If oldTool = newTool Then
+    Exit Sub
+End If
+If oldTool < 0 Or oldTool > 2 Or newTool < 0 Or newTool > 2 Then
+    Message "M6 aborted: only tools 0, 1, 2 supported"
+    Exit Sub
+End If
+
+If oldTool = 1 Then oldY = Y1
+If oldTool = 2 Then oldY = Y2
+If newTool = 1 Then newY = Y1
+If newTool = 2 Then newY = Y2
+
+' Avoid modal surprises: metric, absolute, feed/minute, cancel compensation.
+Code "G21 G90 G94 G40 G49"
+If Not WaitForMotion() Then Exit Sub
+Code "M5"
+If Not WaitForMotion() Then Exit Sub
+'Sleep 5000 ' Spindle coast-down only; not a speed confirmation.
+
+' Raise dust shoe before tool-change motion
+ActivateSignal(OUTPUT7)
+Sleep RAISE_SHOE_MS
+
+'MsgBox "Start Tool Change"
+' Travel high before any lateral movement; Z0 must be verified safe.
+If Not MoveAndWait("G53 G0 Z" & TRAVEL_Z) Then Exit Sub
+
+If oldTool <> 0 Then
+    ' Move to pocket approach position
+    If Not MoveAndWait("G53 G0 X" & EXIT_X & " Y" & oldY) Then Exit Sub
+
+    ' Move to tool seated height
+    If Not MoveAndWait("G53 G0 Z" & POCKET_Z) Then Exit Sub
+
+    ' Enter fork horizontally
+    If Not MoveAndWait("G53 G1 X" & POCKET_X & " F" & FR_POCKET_X) Then Exit Sub
+
+    ' Release drawbar
+    ActivateSignal(OUTPUT6)
+    Sleep(RELEASE_MS)
+
+    ' Lift spindle clear of toolholder
+    If Not MoveAndWait("G53 G1 Z" & CLEAR_Z & " F" & FR_Leave_Tool) Then Exit Sub
+    SetCurrentTool(0)
+    DeActivateSignal(OUTPUT6)
+    Sleep CLAMP_MS
+End If
+
+If newTool <> 0 Then
+    If Not MoveAndWait("G53 G0 Z" & TRAVEL_Z) Then Exit Sub
+    If Not MoveAndWait("G53 G0 X" & POCKET_X & " Y" & newY) Then Exit Sub
+    If Not MoveAndWait("G53 G0 Z" & CLEAR_Z) Then Exit Sub
+    If Not MoveAndWait("G53 G1 X" & POCKET_X & " F600") Then Exit Sub
+    ActivateSignal(OUTPUT6)
+    Sleep RELEASE_MS
+    If Not MoveAndWait("G53 G1 Z" & POCKET_Z & " F" & FR_ENGAGE_TOOL) Then Exit Sub
+    DeActivateSignal(OUTPUT6)
+    Sleep CLAMP_MS
+    SetCurrentTool(newTool)
+    If Not MoveAndWait("G53 G1 X" & EXIT_X & " F" & FR_EXIT_X) Then Exit Sub
+    If Not MoveAndWait("G53 G0 Z" & TRAVEL_Z) Then Exit Sub
+
+End If
+
+If Not MoveAndWait("G53 G0 Z" & TRAVEL_Z) Then Exit Sub
+Message "M6 complete: tool " & newTool
+End Sub
+
+Function WaitForMotion()
+    Dim t0
+    t0 = Timer
+    Do While IsMoving()
+        Sleep 50
+        If (Timer - t0 + 86400) Mod 86400 > MOVE_TIMEOUT_MS / 1000 Then
+            Message "M6 ERROR: motion timeout; inspect tool and spindle"
+            DoOEMButton(1001) ' Feed Hold; verify with XHC plugin
+            WaitForMotion = False
+            Exit Function
+        End If
+    Loop
+    WaitForMotion = True
+End Function
+
+Function MoveAndWait(command)
+    Code command
+    Sleep 100
+    MoveAndWait = WaitForMotion()
+End Function
+
+Main
