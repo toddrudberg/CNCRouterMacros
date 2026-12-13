@@ -27,6 +27,13 @@ Const FR_POCKET_X = 600
 
 Sub Main()
 Dim oldTool, newTool, oldY, newY
+
+' These OEM LEDs are True when the corresponding axis is NOT referenced.
+If GetOEMLED(807) Or GetOEMLED(808) Or GetOEMLED(809) Then
+    AbortToolChange "home X, Y and Z before changing tools"
+    Exit Sub
+End If
+
 oldTool = GetCurrentTool()
 newTool = GetSelectedTool()
 
