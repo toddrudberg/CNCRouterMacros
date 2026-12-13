@@ -1,0 +1,53 @@
+G59 reference for tool changing and future tool-length measurement
+================================================================
+
+G59 is reserved for the rack and tool setter. Its origin is the spindle
+position at pocket 1 with the holder seated, not the cutting tip.
+All dimensions below are millimeters.
+
+Initial setup using the existing, tested machine coordinates:
+  G59 X offset = -2673.5
+  G59 Y offset = -1216.2
+  G59 Z offset = -220.0
+
+Enter these in the G59 / fixture 6 row of Mach3's fixture-offset table.
+The macro does NOT set these offsets automatically. Configure and verify
+G59 before running the converted macro. Keep G52/G92 local shifts clear,
+rotation off and axis scaling at 1 for this commissioning sequence.
+
+To locate the origin physically after a deliberate home-reference change:
+home the machine, cancel tool-length compensation (G49), and carefully
+locate the same spindle/holder seated reference at pocket 1. Set the G59
+fixture origin to that machine X/Y/Z position. Do not establish Z from an
+arbitrary cutter tip or with G43 active. Do not automatically drive to
+G59 zero until the new reference and clearances have been verified.
+
+Converted coordinates:
+  Pocket X = 0
+  Exit X = 48.5
+  Seated Z = 0
+  Holder clearance Z = 75
+  Travel Z = 210
+  Pocket 1 Y = 0
+  Pocket 2 Y = 149.1
+  Pocket 3 Y = 298.4426
+  Pocket 4 Y = 448.3
+
+M6Start selects G59 and restores the caller's fixture after normal
+completion or a handled abort. A forced script termination can bypass
+cleanup; check the active fixture before restarting after an interruption.
+The macro retains its existing G21/G90/G94/G40/G49 behavior; the part
+program must explicitly apply its required tool-length compensation.
+Do not change G59 values while a tool-change macro is running.
+
+Verify the initial offsets reproduce the previous machine destinations
+before commissioning the converted macro. Test restoration from G54 and
+G55, and check the active fixture after a controlled sensor timeout.
+Software Stop and fixture restoration require validation with the XHC plugin.
+
+There is currently no tool-length macro in this workspace. Future tool
+setter positions should be measured relative to this same G59 origin;
+tool measurement must update tool-length data, not re-zero the G59 datum.
+
+Changing G59 does not update machine-coordinate soft limits. Recheck
+soft limits after a deliberate change to the machine home reference.

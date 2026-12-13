@@ -1,5 +1,6 @@
 ' Mach3 CNC - four-pocket automatic tool changer, commissioning version
-' G53 coordinates in millimeters. Verify all paths before running.
+' G59 coordinates in millimeters; origin = pocket 1, spindle seated.
+' Set G59 before use; see G59-setup.txt. Verify all paths before running.
 ' Output 6 assumed ON = release, OFF = clamp. VERIFY BEFORE USE.
 ' Output 7 assumed ON = shoe up. Shoe remains raised after M6.
 ' INPUT1 = drawbar back WITH TOOL; INPUT2 = drawbar released.
@@ -7,15 +8,15 @@
 ' Configure input polarity so IsActive is True at the named position.
 ' Both drawbar inputs may be inactive when clamped without a tool.
 
-Const POCKET_X = -2673.5
-Const EXIT_X = -2625.0
-Const POCKET_Z = -220.0
-Const CLEAR_Z = -145.0
-Const TRAVEL_Z = -10.0
-Const Y1 = -1216.2
-Const Y2 = -1067.1
-Const Y3 = -917.7574
-Const Y4 = -767.9
+Const POCKET_X = 0.0
+Const EXIT_X = 48.5
+Const POCKET_Z = 0.0
+Const CLEAR_Z = 75.0
+Const TRAVEL_Z = 210.0
+Const Y1 = 0.0
+Const Y2 = 149.1
+Const Y3 = 298.4426
+Const Y4 = 448.3
 Const SENSOR_TIMEOUT_MS = 5000
 Const SENSOR_POLL_MS = 50
 Const SENSOR_STABLE_MS = 150
@@ -26,6 +27,27 @@ Const FR_EXIT_X = 2400
 Const FR_POCKET_X = 600
 
 Sub Main()
+    Dim savedFixture
+    savedFixture = GetOEMDRO(46) ' Current fixture number: 1 = G54, 6 = G59.
+    If savedFixture < 1 Or savedFixture > 255 Or savedFixture <> Int(savedFixture) Then
+        AbortToolChange "cannot determine caller's work offset"
+        Exit Sub
+    End If
+
+    ChangeTool
+
+    ' Also restore after a handled abort. This changes no axis position.
+    ' Use the fixture DRO so restoration does not queue G-code after Stop.
+    If GetOEMDRO(46) <> savedFixture Then
+        SetOEMDRO 46, savedFixture
+        Sleep 100
+        If GetOEMDRO(46) <> savedFixture Then
+            AbortToolChange "could not restore caller's work offset"
+        End If
+    End If
+End Sub
+
+Sub ChangeTool()
 Dim oldTool, newTool, oldY, newY
 
 ' These OEM LEDs are True when the corresponding axis is NOT referenced.
@@ -67,6 +89,13 @@ End If
 ' Avoid modal surprises: metric, absolute, feed/minute, cancel compensation.
 Code "G21 G90 G94 G40 G49"
 If Not WaitForMotion() Then Exit Sub
+Code "G59"
+Sleep 100
+If Not WaitForMotion() Then Exit Sub
+If GetOEMDRO(46) <> 6 Then
+    AbortToolChange "G59 was not selected"
+    Exit Sub
+End If
 Code "M5"
 If Not WaitForMotion() Then Exit Sub
 'Sleep 5000 ' Spindle coast-down only; not a speed confirmation.
@@ -76,25 +105,25 @@ ActivateSignal(OUTPUT7)
 If Not WaitForSensors(INPUT3, True, INPUT4, False, "dust shoe up") Then Exit Sub
 
 'MsgBox "Start Tool Change"
-' Travel high before any lateral movement; Z0 must be verified safe.
-If Not MoveAndWait("G53 G0 Z" & TRAVEL_Z) Then Exit Sub
+' Travel high before any lateral movement; verify G59 Z210 is safe.
+If Not MoveAndWait("G0 Z" & TRAVEL_Z) Then Exit Sub
 
 If oldTool <> 0 Then
     ' Move to pocket approach position
-    If Not MoveAndWait("G53 G0 X" & EXIT_X & " Y" & oldY) Then Exit Sub
+    If Not MoveAndWait("G0 X" & EXIT_X & " Y" & oldY) Then Exit Sub
 
     ' Move to tool seated height
-    If Not MoveAndWait("G53 G0 Z" & POCKET_Z) Then Exit Sub
+    If Not MoveAndWait("G0 Z" & POCKET_Z) Then Exit Sub
 
     ' Enter fork horizontally
-    If Not MoveAndWait("G53 G1 X" & POCKET_X & " F" & FR_POCKET_X) Then Exit Sub
+    If Not MoveAndWait("G1 X" & POCKET_X & " F" & FR_POCKET_X) Then Exit Sub
 
     ' Release drawbar
     ActivateSignal(OUTPUT6)
     If Not WaitForSensors(INPUT2, True, INPUT1, False, "drawbar released") Then Exit Sub
 
     ' Lift spindle clear of toolholder
-    If Not MoveAndWait("G53 G1 Z" & CLEAR_Z & " F" & FR_Leave_Tool) Then Exit Sub
+    If Not MoveAndWait("G1 Z" & CLEAR_Z & " F" & FR_Leave_Tool) Then Exit Sub
     SetCurrentTool(0)
     DeActivateSignal(OUTPUT6)
     ' No tool is present: do not expect the WITH TOOL sensor.
@@ -102,22 +131,22 @@ If oldTool <> 0 Then
 End If
 
 If newTool <> 0 Then
-    If Not MoveAndWait("G53 G0 Z" & TRAVEL_Z) Then Exit Sub
-    If Not MoveAndWait("G53 G0 X" & POCKET_X & " Y" & newY) Then Exit Sub
-    If Not MoveAndWait("G53 G0 Z" & CLEAR_Z) Then Exit Sub
-    If Not MoveAndWait("G53 G1 X" & POCKET_X & " F600") Then Exit Sub
+    If Not MoveAndWait("G0 Z" & TRAVEL_Z) Then Exit Sub
+    If Not MoveAndWait("G0 X" & POCKET_X & " Y" & newY) Then Exit Sub
+    If Not MoveAndWait("G0 Z" & CLEAR_Z) Then Exit Sub
+    If Not MoveAndWait("G1 X" & POCKET_X & " F600") Then Exit Sub
     ActivateSignal(OUTPUT6)
     If Not WaitForSensors(INPUT2, True, INPUT1, False, "drawbar released") Then Exit Sub
-    If Not MoveAndWait("G53 G1 Z" & POCKET_Z & " F" & FR_ENGAGE_TOOL) Then Exit Sub
+    If Not MoveAndWait("G1 Z" & POCKET_Z & " F" & FR_ENGAGE_TOOL) Then Exit Sub
     DeActivateSignal(OUTPUT6)
     If Not WaitForSensors(INPUT1, True, INPUT2, False, "drawbar back with tool") Then Exit Sub
     SetCurrentTool(newTool)
-    If Not MoveAndWait("G53 G1 X" & EXIT_X & " F" & FR_EXIT_X) Then Exit Sub
-    If Not MoveAndWait("G53 G0 Z" & TRAVEL_Z) Then Exit Sub
+    If Not MoveAndWait("G1 X" & EXIT_X & " F" & FR_EXIT_X) Then Exit Sub
+    If Not MoveAndWait("G0 Z" & TRAVEL_Z) Then Exit Sub
 
 End If
 
-If Not MoveAndWait("G53 G0 Z" & TRAVEL_Z) Then Exit Sub
+If Not MoveAndWait("G0 Z" & TRAVEL_Z) Then Exit Sub
 Message "M6 complete: tool " & newTool
 End Sub
 
@@ -185,6 +214,10 @@ End Function
 
 Function MoveAndWait(command)
     MoveAndWait = False
+    If GetOEMDRO(46) <> 6 Then
+        AbortToolChange "G59 is no longer selected"
+        Exit Function
+    End If
     If IsEStop() Then
         AbortToolChange "E-stop before motion"
         Exit Function
