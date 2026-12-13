@@ -1,6 +1,11 @@
-' Mach3 CNC - two-pocket automatic tool changer, commissioning version
+' Mach3 CNC - four-pocket automatic tool changer, commissioning version
 ' G53 coordinates in millimeters. Verify all paths before running.
 ' Output 6 assumed ON = release, OFF = clamp. VERIFY BEFORE USE.
+' Output 7 assumed ON = shoe up. Shoe remains raised after M6.
+' INPUT1 = drawbar back WITH TOOL; INPUT2 = drawbar released.
+' INPUT3 = shoe up; INPUT4 = shoe down.
+' Configure input polarity so IsActive is True at the named position.
+' Both drawbar inputs may be inactive when clamped without a tool.
 
 Const POCKET_X = -2673.5
 Const EXIT_X = -2625.0
@@ -9,9 +14,11 @@ Const CLEAR_Z = -145.0
 Const TRAVEL_Z = -10.0
 Const Y1 = -1216.2
 Const Y2 = -1067.1
-Const RELEASE_MS = 500
-Const CLAMP_MS = 500
-Const RAISE_SHOE_MS = 500
+Const Y3 = -917.7574
+Const Y4 = -767.9
+Const SENSOR_TIMEOUT_MS = 5000
+Const SENSOR_POLL_MS = 50
+Const SENSOR_STABLE_MS = 150
 Const MOVE_TIMEOUT_MS = 60000
 Const FR_ENGAGE_TOOL = 600
 Const FR_Leave_Tool = 2400
@@ -20,23 +27,35 @@ Const FR_POCKET_X = 600
 
 Sub Main()
 Dim oldTool, newTool, oldY, newY
-Dim errorMessage
-errorMessage = ""
 oldTool = GetCurrentTool()
 newTool = GetSelectedTool()
 
 If oldTool = newTool Then
     Exit Sub
 End If
-If oldTool < 0 Or oldTool > 2 Or newTool < 0 Or newTool > 2 Then
-    Message "M6 aborted: only tools 0, 1, 2 supported"
+If oldTool < 0 Or oldTool > 4 Or newTool < 0 Or newTool > 4 Then
+    Message "M6 aborted: only tools 0, 1, 2, 3, 4 supported"
     Exit Sub
 End If
 
 If oldTool = 1 Then oldY = Y1
 If oldTool = 2 Then oldY = Y2
+If oldTool = 3 Then oldY = Y3
+If oldTool = 4 Then oldY = Y4
 If newTool = 1 Then newY = Y1
 If newTool = 2 Then newY = Y2
+If newTool = 3 Then newY = Y3
+If newTool = 4 Then newY = Y4
+
+If Not SensorsConsistent() Then Exit Sub
+If oldTool <> 0 Then
+    If Not WaitForSensors(INPUT1, True, INPUT2, False, "drawbar back with tool") Then Exit Sub
+Else
+    If IsActive(INPUT1) Then
+        AbortToolChange "tool DRO is zero but drawbar reports a tool; reconcile before retrying"
+        Exit Sub
+    End If
+End If
 
 ' Avoid modal surprises: metric, absolute, feed/minute, cancel compensation.
 Code "G21 G90 G94 G40 G49"
@@ -47,7 +66,7 @@ If Not WaitForMotion() Then Exit Sub
 
 ' Raise dust shoe before tool-change motion
 ActivateSignal(OUTPUT7)
-Sleep RAISE_SHOE_MS
+If Not WaitForSensors(INPUT3, True, INPUT4, False, "dust shoe up") Then Exit Sub
 
 'MsgBox "Start Tool Change"
 ' Travel high before any lateral movement; Z0 must be verified safe.
@@ -65,13 +84,14 @@ If oldTool <> 0 Then
 
     ' Release drawbar
     ActivateSignal(OUTPUT6)
-    Sleep(RELEASE_MS)
+    If Not WaitForSensors(INPUT2, True, INPUT1, False, "drawbar released") Then Exit Sub
 
     ' Lift spindle clear of toolholder
     If Not MoveAndWait("G53 G1 Z" & CLEAR_Z & " F" & FR_Leave_Tool) Then Exit Sub
     SetCurrentTool(0)
     DeActivateSignal(OUTPUT6)
-    Sleep CLAMP_MS
+    ' No tool is present: do not expect the WITH TOOL sensor.
+    If Not WaitForSensors(INPUT2, False, INPUT1, False, "empty drawbar release sensor off") Then Exit Sub
 End If
 
 If newTool <> 0 Then
@@ -80,10 +100,10 @@ If newTool <> 0 Then
     If Not MoveAndWait("G53 G0 Z" & CLEAR_Z) Then Exit Sub
     If Not MoveAndWait("G53 G1 X" & POCKET_X & " F600") Then Exit Sub
     ActivateSignal(OUTPUT6)
-    Sleep RELEASE_MS
+    If Not WaitForSensors(INPUT2, True, INPUT1, False, "drawbar released") Then Exit Sub
     If Not MoveAndWait("G53 G1 Z" & POCKET_Z & " F" & FR_ENGAGE_TOOL) Then Exit Sub
     DeActivateSignal(OUTPUT6)
-    Sleep CLAMP_MS
+    If Not WaitForSensors(INPUT1, True, INPUT2, False, "drawbar back with tool") Then Exit Sub
     SetCurrentTool(newTool)
     If Not MoveAndWait("G53 G1 X" & EXIT_X & " F" & FR_EXIT_X) Then Exit Sub
     If Not MoveAndWait("G53 G0 Z" & TRAVEL_Z) Then Exit Sub
@@ -93,6 +113,53 @@ End If
 If Not MoveAndWait("G53 G0 Z" & TRAVEL_Z) Then Exit Sub
 Message "M6 complete: tool " & newTool
 End Sub
+
+Sub AbortToolChange(reason)
+    ' Stop the program; leave pneumatic outputs as commanded for inspection.
+    DoOEMButton(1003) ' Stop; verify with the motion-controller plugin.
+    Message "M6 ERROR: " & reason & "; inspect machine before restarting"
+End Sub
+
+Function SensorsConsistent()
+    SensorsConsistent = False
+    If IsActive(INPUT1) And IsActive(INPUT2) Then
+        AbortToolChange "conflicting drawbar inputs 1 and 2"
+        Exit Function
+    End If
+    If IsActive(INPUT3) And IsActive(INPUT4) Then
+        AbortToolChange "conflicting dust shoe inputs 3 and 4"
+        Exit Function
+    End If
+    SensorsConsistent = True
+End Function
+
+Function WaitForSensors(signalA, stateA, signalB, stateB, description)
+    Dim t0, stableMs
+    WaitForSensors = False
+    t0 = Timer
+    stableMs = 0
+    Do
+        If IsEStop() Then
+            AbortToolChange "E-stop during " & description
+            Exit Function
+        End If
+        If Not SensorsConsistent() Then Exit Function
+        If IsActive(signalA) = stateA And IsActive(signalB) = stateB Then
+            If stableMs >= SENSOR_STABLE_MS Then
+                WaitForSensors = True
+                Exit Function
+            End If
+            stableMs = stableMs + SENSOR_POLL_MS
+        Else
+            stableMs = 0
+        End If
+        If (Timer - t0 + 86400) Mod 86400 >= SENSOR_TIMEOUT_MS / 1000 Then
+            AbortToolChange "timeout waiting for " & description
+            Exit Function
+        End If
+        Sleep SENSOR_POLL_MS
+    Loop
+End Function
 
 Function WaitForMotion()
     Dim t0
@@ -110,6 +177,16 @@ Function WaitForMotion()
 End Function
 
 Function MoveAndWait(command)
+    MoveAndWait = False
+    If IsEStop() Then
+        AbortToolChange "E-stop before motion"
+        Exit Function
+    End If
+    If Not SensorsConsistent() Then Exit Function
+    If Not IsActive(INPUT3) Or IsActive(INPUT4) Then
+        AbortToolChange "dust shoe is not confirmed up"
+        Exit Function
+    End If
     Code command
     Sleep 100
     MoveAndWait = WaitForMotion()
