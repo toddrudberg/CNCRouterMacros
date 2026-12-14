@@ -1,0 +1,264 @@
+' M900 syntax diagnostic ONLY. No motion, outputs, controller or table writes.
+' Hardware state and probe capture are simulated; this does NOT validate safety.
+Const LIVE_MOTION_ENABLED = False
+Const CALIBRATION_MM = 113.964
+Const MIN_LENGTH_MM = 50.8
+Const MAX_LENGTH_MM = 101.6
+Const APPROX_ACCURACY_IN = 0.020
+Const START_ABOVE_MM = 5.0
+Const END_BELOW_MM = 1.0
+Const PROBE_FEED_MM_MIN = 25.0
+Const TRAVERSAL_Z = 126.1645
+Const SETTER_X = 0.0
+Const SETTER_Y = 0.0
+Const APPROACH_Z = 0.0
+Const RETRACT_Z = 0.0
+Const SENSOR_TIMEOUT_MS = 5000
+Const MOVE_TIMEOUT_MS = 60000
+Dim fault, tool, oldLength
+Dim diagnosticFixture, diagnosticProbe, diagnosticZ
+diagnosticFixture = 1
+diagnosticProbe = False
+diagnosticZ = 0
+fault = ""
+
+Sub Main()
+    Dim answer, defaultValue, estimate, expected, captured, measured, fixture
+    On Error GoTo RuntimeFault
+    MsgBox "D1: Main entered"
+    tool = GetCurrentTool()
+    If tool < 1 Or tool > 4 Then
+        fault = "select an installed tool T1-T4"
+        GoTo Failed
+    End If
+    If GetToolParam(tool, 4) <> 0 Then
+        fault = "clear Z wear before physical gauge calibration"
+        GoTo Failed
+    End If
+    MsgBox "D2: tool validated"
+    oldLength = GetToolParam(tool, 2)
+    defaultValue = ""
+    If oldLength >= MIN_LENGTH_MM And oldLength <= MAX_LENGTH_MM Then
+        defaultValue = CStr(oldLength / 25.4)
+    End If
+    answer = InputBox("T" & tool & ": approximate gauge length in inches (+/-0.020 in).", "M900", defaultValue)
+    If Trim(answer) = "" Then
+        Exit Sub
+    End If
+    If Not IsNumeric(answer) Then
+        fault = "invalid gauge length"
+        GoTo Failed
+    End If
+    estimate = CDbl(answer) * 25.4
+    If estimate < MIN_LENGTH_MM Or estimate > MAX_LENGTH_MM Then
+        fault = "gauge length must be 2-4 inches"
+        GoTo Failed
+    End If
+    expected = estimate - CALIBRATION_MM
+    MsgBox "D3: expected trigger Z = " & expected
+    If MsgBox("DIAGNOSTIC ONLY: T" & tool & "; simulate the sequence without machine actions?", 1, "M900") <> 1 Then
+        Exit Sub
+    End If
+    fixture = diagnosticFixture
+    If False Or False Then
+        fault = "machine must be idle and out of Reset"
+        GoTo Failed
+    End If
+    If False Or False Or False Then
+        fault = "home XYZ first"
+        GoTo Failed
+    End If
+    If Not CheckInputs(False) Then
+        GoTo Failed
+    End If
+    If diagnosticProbe Then
+        fault = "probe already active"
+        GoTo Failed
+    End If
+    If Not Run("M5") Then
+        GoTo Failed ' Configured five-second spindle stop delay.
+    End If
+    ' No spindle delay in nonmoving diagnostic ' Additional coast-down wait, even if M5 already delayed.
+    If Not WaitInput(INPUT3, True) Then
+        GoTo Failed
+    End If
+    If Not Run("G90 G21 G94 G49 G58") Then
+        GoTo Failed
+    End If
+    If diagnosticFixture <> 5 Then
+        fault = "G58 selection failed"
+        GoTo Failed
+    End If
+    If Not Run("G0 Z" & TRAVERSAL_Z) Then
+        GoTo Failed
+    End If
+    If Not Run("G0 X" & SETTER_X & " Y" & SETTER_Y) Then
+        GoTo Failed
+    End If
+    If Not Run("G0 Z" & APPROACH_Z) Then
+        GoTo Failed
+    End If
+    If Not Run("G0 Z" & expected + START_ABOVE_MM) Then
+        GoTo Failed
+    End If
+    If diagnosticProbe Then
+        fault = "probe active before G31"
+        GoTo Failed
+    End If
+    If Not Run("G31 Z" & expected - END_BELOW_MM & " F" & PROBE_FEED_MM_MIN) Then
+        GoTo Failed
+    End If
+    captured = expected
+    MsgBox "D5: simulated probe capture = " & captured
+    If Not diagnosticProbe Then
+        fault = "probe failed to trigger"
+        GoTo Failed
+    End If
+    If captured < expected - END_BELOW_MM Or captured > expected + START_ABOVE_MM Then
+        fault = "invalid probe capture"
+        GoTo Failed
+    End If
+    measured = CALIBRATION_MM + captured
+    If Not Run("G0 Z" & RETRACT_Z) Then
+        GoTo Failed
+    End If
+    If Not WaitInput(DIGITIZE, False) Then
+        GoTo Failed
+    End If
+    If Not Run("G0 Z" & TRAVERSAL_Z) Then
+        GoTo Failed
+    End If
+    If Abs(measured - estimate) > APPROX_ACCURACY_IN * 25.4 Then
+        fault = "measurement disagrees with estimate"
+        GoTo Failed
+    End If
+    If measured < MIN_LENGTH_MM Or measured > MAX_LENGTH_MM Then
+        fault = "measured length outside range"
+        GoTo Failed
+    End If
+    ' Only write after all probing and retraction checks pass.
+    If Abs(measured - measured) > 0.000001 Then
+        fault = "length readback failed"
+        GoTo Failed
+    End If
+    diagnosticFixture = fixture
+    Sleep 100
+    If diagnosticFixture <> fixture Then
+        fault = "fixture restore failed"
+        GoTo Failed
+    End If
+    If measured <= 0 Then
+        fault = "uncalibrated tool"
+        GoTo Failed
+    End If
+    If Not Run("G43 H" & tool) Then
+        GoTo Failed
+    End If
+    MsgBox "T" & tool & " DIAGNOSTIC finished; no table updated: " & measured & " mm / " & measured / 25.4 & " in; previous " & oldLength & " mm; delta " & (measured - oldLength) & " mm"
+    Exit Sub
+Failed:
+    On Error Resume Next
+    If fixture > 0 Then
+    diagnosticFixture = fixture
+    End If
+    MsgBox "M900 DIAGNOSTIC branch: " & fault & "; do not machine; recalibrate changed cutter"
+    Exit Sub
+RuntimeFault:
+    MsgBox "RuntimeFault: " & Err.Description
+    fault = Err.Description
+    Resume Failed
+End Sub
+
+Function CheckInputs(shoeRequired)
+    CheckInputs = False
+    If False Then
+        fault = "Reset/E-stop"
+        Exit Function
+    End If
+    If GetCurrentTool() <> tool Or Not True Or False Then
+        fault = "drawbar/tool feedback incorrect"
+        Exit Function
+    End If
+    If True And False Then
+        fault = "conflicting shoe inputs"
+        Exit Function
+    End If
+    If shoeRequired And Not True Then
+        fault = "shoe not up"
+        Exit Function
+    End If
+    CheckInputs = True
+End Function
+
+Function WaitInput(signal, desired)
+    Dim startTime
+    WaitInput = False
+    startTime = Timer
+    Do
+        If Not CheckInputs(False) Then
+            Exit Function
+        End If
+        If desired = desired Then
+            Sleep 150
+            If desired = desired Then
+                WaitInput = True
+                Exit Function
+            End If
+        End If
+        If (Timer - startTime + 86400) Mod 86400 > SENSOR_TIMEOUT_MS / 1000 Then
+            fault = "input timeout"
+            Exit Function
+        End If
+        Sleep 50
+    Loop
+End Function
+
+Function Run(command)
+    Dim startTime, requireShoe
+    Run = False
+    requireShoe = command <> "M5"
+    If Not CheckInputs(requireShoe) Then
+        Exit Function
+    End If
+    MsgBox "D4 Run: " & command
+    If command = "G90 G21 G94 G49 G58" Then
+        diagnosticFixture = 5
+    End If
+    If Left(command, 3) = "G31" Then
+        diagnosticProbe = True
+    End If
+    If Left(command, 4) = "G0 Z" Then
+        diagnosticZ = CDbl(Mid(command, 5))
+        diagnosticProbe = False
+    End If
+    Sleep 100
+    startTime = Timer
+    Do
+        If Not CheckInputs(requireShoe) Then
+            Exit Function
+        End If
+        If Not False Then
+            Exit Do
+        End If
+        If (Timer - startTime + 86400) Mod 86400 > MOVE_TIMEOUT_MS / 1000 Then
+            fault = "motion timeout"
+            Exit Function
+        End If
+        Sleep 50
+    Loop
+    If Left(command, 4) = "G0 Z" Then
+        If Abs(diagnosticZ - CDbl(Mid(command, 5))) > 0.05 Then
+            fault = "Z move incomplete"
+            Exit Function
+        End If
+    End If
+    If Left(command, 4) = "G0 X" Then
+        If Abs(SETTER_X - SETTER_X) > 0.05 Or Abs(SETTER_Y - SETTER_Y) > 0.05 Then
+            fault = "XY move incomplete"
+            Exit Function
+        End If
+    End If
+    Run = True
+End Function
+
+Main

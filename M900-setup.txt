@@ -1,0 +1,51 @@
+M900 commissioning
+==================
+Standalone measurement; M6 does not invoke M900. G58 is the setter, G59
+is the rack; G54-G57 remain part datums. No G53 commands are used.
+Live motion remains disabled until XY clearance and setter post-trigger
+travel are physically verified. M5 uses the configured five-second delay.
+
+Sequence: M5; raise shoe; G90 G21 G94 G49 G58; Z126.1645; X0 Y0; Z0;
+estimated trigger +5; G31 to estimated trigger -1 at F25; Z0; verify probe
+release; Z126.1645. Restore caller fixture and apply G43 H[current tool].
+Shoe remains raised. G21/G90/G94 remain selected; run in metric mode with
+no rotation, scaling, G52/G92 shifts or canned cycles. Clear Z wear first.
+
+Gauge input is inches, 2-4 inches, accuracy +/-0.020 inches. Calibration
+is 113.964 mm plus captured G58 Z (#2002). Constants remain configurable.
+A 1 mm endpoint plus 0.508 mm estimate error can allow 1.508 mm travel
+past trigger BEFORE controller stopping distance. Total setter travel
+3.81 mm is NOT available post-trigger travel. Verify start clearance too.
+
+Cancellation and disabled preview change no tool data or machine state.
+Zero length means uncalibrated. M6 performs mechanical exchange regardless
+of calibration; it neither applies G43 nor reads validity files/descriptions.
+After physically replacing a cutter, the operator must explicitly set its
+tool-table length and wear to zero, save the table and cancel compensation
+with G49. For ordinary remeasurement,
+run M900 directly: failure retains the previous length, including zero.
+No tool descriptions or calibration-pending files are used.
+Legacy description tags/files are ignored, not automatically erased.
+
+Machining interlock is explicitly deferred. The operator is responsible for
+ensuring calibration before machining. Zero length alone does not prevent
+Mach3 from accepting G43 or running a cutting program. Finish commissioning
+M900 before adding cycle-start, spindle-start or CAM interlocks.
+
+Failures stop without blind recovery moves. Previous length is retained or
+rollback attempted if a final write fails. Caller fixture is restored where
+possible. G49 remains active during measurement faults; compensation can be
+uncertain if failure follows G43. Explicitly cancel compensation before manual
+recovery. Reset/forced termination may bypass cleanup. Inspect after faults.
+
+Established APIs: IsActive INPUT1/2 drawbar, INPUT3/4 shoe, DIGITIZE probe;
+reference LEDs 807-809; fixture DRO46; work position DRO178-180; tool parameter
+2; OEM316 save; OEM1003 Stop. No actual RPM feedback or other spindle LEDs.
+M6 leaves normal G43 activation to the part program. M900 applies it only
+following measurement. Verify tool table save survives restart on the machine.
+
+Outstanding: Cypress compilation; file path/Dir/Open/Kill behavior; XHC #2002
+capture coordinates and sentinel replacement; motion queue timing, Stop and
+feed-hold behavior; reported-position checks and G43 reload. IsMoving and
+reported positions do not independently detect lost steps/controller failure.
+Static checks are not live or simulated machine validation.

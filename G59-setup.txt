@@ -1,7 +1,8 @@
-G59 reference for tool changing and future tool-length measurement
+G59 reference for tool changing
 ================================================================
 
-G59 is reserved for the rack and tool setter. Its origin is the spindle
+G59 is reserved for the tool rack. G58 is reserved for the tool setter.
+The G59 origin is the spindle
 position at pocket 1 with the holder seated, not the cutting tip.
 All dimensions below are millimeters.
 
@@ -45,9 +46,8 @@ before commissioning the converted macro. Test restoration from G54 and
 G55, and check the active fixture after a controlled sensor timeout.
 Software Stop and fixture restoration require validation with the XHC plugin.
 
-There is currently no tool-length macro in this workspace. Future tool
-setter positions should be measured relative to this same G59 origin;
-tool measurement must update tool-length data, not re-zero the G59 datum.
+M900.m1s independently measures tool lengths using G58; see M900-setup.txt.
+Tool measurement updates tool-length data, not either fixture datum.
 
 Changing G59 does not update machine-coordinate soft limits. Recheck
 soft limits after a deliberate change to the machine home reference.
